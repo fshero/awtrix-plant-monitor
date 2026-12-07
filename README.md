@@ -1,5 +1,13 @@
 # AWTRIX NG – Plant Monitor (Ulanzi TC002)
 
+![AWTRIX NG](https://img.shields.io/badge/AWTRIX-NG-blue?style=flat-square)
+![Display](https://img.shields.io/badge/Ulanzi%20TC002-52x16-brightgreen?style=flat-square)
+![Language](https://img.shields.io/badge/Berry-Script-purple?style=flat-square)
+![Protocol](https://img.shields.io/badge/MQTT-JSON%20%2F%20Number-orange?style=flat-square)
+![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Ready-41BDF5?style=flat-square&logo=homeassistant&logoColor=white)
+![Version](https://img.shields.io/badge/Version-1.1-informational?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
+
 An animated **AWTRIX NG Berry app** designed for the **Ulanzi TC002 (52×16)** that monitors houseplant soil moisture via MQTT and brings your plant's health to life with smooth pixel-art animations.
 
 ---
