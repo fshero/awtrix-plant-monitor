@@ -4,6 +4,30 @@ An animated **AWTRIX NG Berry app** designed for the **Ulanzi TC002 (52×16)** t
 
 ---
 
+## Preview
+
+### Health States (Monstera)
+
+| Thriving | Okay | Thirsty |
+| :---: | :---: | :---: |
+| ![Monstera Thriving](img/awtrix-20261207121428.gif) | ![Monstera Okay](img/awtrix-20261207121449.gif) | ![Monstera Thirsty](img/awtrix-20261207121532.gif) |
+
+### More Plant Profiles
+
+| Cactus (Thriving) | Fern (Thriving) |
+| :---: | :---: |
+| ![Cactus Thriving](img/awtrix-20261207121555.gif) | ![Fern Thriving](img/awtrix-20261207121643.gif) |
+
+| Snake Plant (Thriving) | Snake Plant (Thirsty) |
+| :---: | :---: |
+| ![Snake Plant Thriving](img/awtrix-20261207121611.gif) | ![Snake Plant Thirsty](img/awtrix-20261207121624.gif) |
+
+| Orchid (Thriving) | Orchid (Thirsty) |
+| :---: | :---: |
+| ![Orchid Thriving](img/awtrix-20261207121659.gif) | ![Orchid Thirsty](img/awtrix-20261207121712.gif) |
+
+---
+
 ## Features
 
 - **Six Distinct Animated Plant Profiles** (selectable right in the app settings):
