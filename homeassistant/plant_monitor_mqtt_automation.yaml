@@ -1,0 +1,48 @@
+alias: "AWTRIX - Plant Monitor to MQTT"
+description: >-
+  Publishes soil moisture and temperature for Monstera and Ficus as retained
+  JSON payloads over MQTT for the AWTRIX NG Plant Monitor script.
+mode: restart
+triggers:
+  - trigger: state
+    entity_id:
+      - sensor.monstera_bodenfeuchtigkeit
+      - sensor.monstera_temperatur
+      - sensor.ficus_bodenfeuchtigkeit
+      - sensor.ficus_temperatur
+    not_to:
+      - unknown
+      - unavailable
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    minutes: "/15"
+actions:
+  - alias: Publish Monstera data via MQTT
+    action: mqtt.publish
+    data:
+      topic: awtrix/plants/monstera
+      qos: 1
+      retain: true
+      payload: >-
+        {% set m = states('sensor.monstera_bodenfeuchtigkeit') %}
+        {% set t = states('sensor.monstera_temperatur') %}
+        {{ {
+          "plant": "monstera",
+          "moisture": (m | float | round(1)) if (m | is_number) else none,
+          "temperature": (t | float | round(1)) if (t | is_number) else none
+        } | to_json }}
+  - alias: Publish Ficus data via MQTT
+    action: mqtt.publish
+    data:
+      topic: awtrix/plants/ficus
+      qos: 1
+      retain: true
+      payload: >-
+        {% set m = states('sensor.ficus_bodenfeuchtigkeit') %}
+        {% set t = states('sensor.ficus_temperatur') %}
+        {{ {
+          "plant": "ficus",
+          "moisture": (m | float | round(1)) if (m | is_number) else none,
+          "temperature": (t | float | round(1)) if (t | is_number) else none
+        } | to_json }}

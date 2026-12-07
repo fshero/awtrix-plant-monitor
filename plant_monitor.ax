@@ -1,0 +1,645 @@
+# @name    Plant Monitor
+# @desc    Animated soil moisture monitor for popular houseplants on TC002 via MQTT
+# @author  fshero
+# @version 1.1
+# @display 52x16
+# @config  plant      select "Plant"            default=monstera options=monstera,ficus,cactus,snake,fern,orchid group="Plant" help="Selects plant species, pixel art and animation"
+# @config  label      text   "Display Name"     default="" maxlen=16 group="Plant" help="Leave empty to use the default plant name"
+# @config  topic      text   "MQTT Topic"       default="awtrix/plants/{plant}" maxlen=96 group="MQTT" help="{plant} is replaced with the selected plant"
+# @config  min_moist  slider "Water Threshold"  default=30 min=5 max=80 step=1 unit=% group="Moisture" help="Below this value the plant signals it needs water"
+# @config  ok_moist   slider "Optimal From"     default=55 min=20 max=95 step=1 unit=% group="Moisture" help="Above this value the plant looks lush and thriving"
+# @config  show_bar   bool   "Moisture Bar"      default=true group="Display" help="Shows a colored moisture bar along the bottom"
+# @config  only_dry   bool   "Only When Thirsty" default=false group="Display" help="Skip this app unless moisture is below the water threshold"
+
+import math
+import string
+
+class PlantMonitor
+  var plant, topic, name_str, pct_str
+  var min_moist, ok_moist, show_bar, only_dry
+  var moist, health, state
+  var name_w, name_col, scroll_opts
+
+  def init()
+    self.plant = store.get("plant")
+    self.min_moist = store.get("min_moist")
+    self.ok_moist = store.get("ok_moist")
+    if self.ok_moist <= self.min_moist
+      self.ok_moist = min(95, self.min_moist + 10)
+    end
+    self.show_bar = store.get("show_bar")
+    self.only_dry = store.get("only_dry")
+
+    # Display name from setting or default species name
+    var custom_lbl = store.get("label")
+    var dflt_name = "Monstera"
+    if self.plant == "ficus" dflt_name = "Ficus"
+    elif self.plant == "cactus" dflt_name = "Cactus"
+    elif self.plant == "snake" dflt_name = "Snake Plant"
+    elif self.plant == "fern" dflt_name = "Fern"
+    elif self.plant == "orchid" dflt_name = "Orchid"
+    end
+    if custom_lbl != nil && size(custom_lbl) > 0
+      self.name_str = settings.apply_case(custom_lbl)
+    else
+      self.name_str = settings.apply_case(dflt_name)
+    end
+
+    # Build MQTT topic (automatically replace {plant} placeholder)
+    var t = store.get("topic")
+    if t == nil t = "" end
+    var idx = string.find(t, "{plant}")
+    if idx >= 0
+      var pre = idx > 0 ? t[0 .. idx - 1] : ""
+      var post = idx + 7 < size(t) ? t[idx + 7 .. -1] : ""
+      t = pre + self.plant + post
+    end
+    self.topic = t
+
+    # Prepare text color and scroll options once
+    var tc = settings.get("textColor")
+    self.name_col = tc != nil ? tc : 0xDCE8DC
+    self.name_w = text_ink_width(self.name_str)
+    self.scroll_opts = {"mode": "bounce", "speed": 65, "holdMs": 1400}
+
+    # Restore last known moisture per plant from persistent store
+    self.moist = nil
+    self.health = 0.75
+    self.state = 0
+    self.pct_str = "--%"
+    var saved = store.get("last_" + self.plant)
+    if saved != nil && (type(saved) == "int" || type(saved) == "real")
+      self.apply_moisture(saved, false)
+    end
+  end
+
+  def setup()
+    if size(self.topic) > 0
+      mqtt.subscribe(self.topic, / t, p -> self.on_mqtt(t, p))
+    end
+  end
+
+  def should_show()
+    if !self.only_dry return true end
+    return self.moist != nil && self.moist < self.min_moist
+  end
+
+  def apply_moisture(val, persist)
+    var m = clamp(val, 0.0, 100.0)
+    self.moist = m
+    self.pct_str = str(round(m)) + "%"
+
+    var span = self.ok_moist - self.min_moist
+    if span < 1 span = 1 end
+    self.health = clamp((m - self.min_moist) * 1.0 / span, 0.0, 1.0)
+
+    if m < self.min_moist
+      self.state = 1
+    elif m < self.ok_moist
+      self.state = 2
+    else
+      self.state = 3
+    end
+
+    if persist
+      store.set("last_" + self.plant, m)
+    end
+  end
+
+  def on_mqtt(topic, payload)
+    if payload == nil return end
+    var val = nil
+    # Prefer JSON "moisture" field, fall back to a plain numeric payload
+    var m = re.search("\"moisture\"\\s*:\\s*([-0-9.]+)", payload)
+    if m != nil
+      val = num(m[1])
+    else
+      val = num(payload)
+    end
+    if val != nil
+      self.apply_moisture(val, true)
+    end
+  end
+
+  def draw_pot()
+    # Soil tone subtly reflects moisture level
+    var soil_c = self.state == 1 ? 0x8A6A46 : (self.state == 2 ? 0x694528 : 0x472A17)
+    # Top pot rim and soil (y = 11)
+    rect_fill(4, 11, 10, 1, 0xC45728)
+    pixel(5, 11, 0xE67844)
+    pixel(12, 11, 0x943C1A)
+    pixel(13, 11, 0x7A3014)
+    rect_fill(6, 11, 6, 1, soil_c)
+
+    # Tapered terracotta pot body with soft 3D shading (y = 12..15)
+    rect_fill(5, 12, 8, 2, 0xAE4920)
+    pixel(6, 12, 0xD66938)
+    pixel(6, 13, 0xC85B2C)
+    pixel(11, 12, 0x843416)
+    pixel(12, 12, 0x6E2A12)
+    pixel(11, 13, 0x7A2F14)
+    pixel(12, 13, 0x64240E)
+    rect_fill(6, 14, 6, 1, 0x943C1A)
+    pixel(7, 14, 0xB85026)
+    pixel(11, 14, 0x682610)
+    rect_fill(6, 15, 6, 1, 0x6C2812)
+  end
+
+  def draw_drop(ms, x)
+    # Smooth falling cyan water drop cue with subtle soil splash
+    var dp = (ms % 2200) / 2200.0
+    var dy = int(dp * 10.5)
+    if dy < 10
+      var dv = int(45 + 50 * math.sin(dp * 3.1415926))
+      pixel(x, dy, hsv(198, 88, dv))
+      if dy > 0 pixel(x, dy - 1, hsv(198, 70, int(dv * 0.45))) end
+    else
+      pixel(x - 1, 10, 0x246890)
+      pixel(x + 1, 10, 0x246890)
+    end
+  end
+
+  def draw_monstera(ms)
+    var h = self.health
+    var st = self.state
+    var p1 = st == 1 ? 5600 : 3800
+    var p2 = st == 1 ? 6400 : 4400
+    var w1 = math.sin((ms % p1) * 6.2831853 / p1)
+    var w2 = math.sin(((ms + 900) % p2) * 6.2831853 / p2)
+    var shimmer = math.sin((ms % 3200) * 6.2831853 / 3200)
+
+    var droop = st == 1 ? 2 : (st == 2 ? 1 : 0)
+    var sw_l = round(w1 * (st == 1 ? 0.55 : 1.0))
+    var sw_r = round(w2 * (st == 1 ? 0.55 : 1.0))
+    var sw_c = round(w1 * 0.6)
+
+    var hue = int(66 + 66 * h)
+    var sat = int(68 + 20 * h)
+    var v_base = int(46 + 24 * h + 6 * shimmer)
+    var v_hi = int(min(92, v_base + 18))
+    var v_dark = int(max(22, v_base - 18))
+
+    var c_stem = hsv(hue + 4, sat, v_dark)
+    var c_leaf = hsv(hue, sat, v_base)
+    var c_hi = hsv(hue - 8, max(45, sat - 12), v_hi)
+    var c_new = hsv(hue - 12, max(50, sat - 8), min(95, v_hi + 6))
+
+    # Arching stems
+    line(8, 10, 5 + sw_l, 7 + droop, c_stem)
+    line(9, 10, 12 + sw_r, 6 + droop, c_stem)
+    line(8, 10, 8 + sw_c, 4 + droop, c_stem)
+
+    # Left broad fenestrated leaf
+    var lx = 2 + sw_l
+    var ly = 4 + droop
+    rect_fill(lx + 1, ly, 4, 1, c_leaf)
+    rect_fill(lx, ly + 1, 6, 2, c_leaf)
+    rect_fill(lx + 1, ly + 3, 4, 1, c_leaf)
+    pixel(lx + 2, ly + 4, c_leaf)
+    pixel(lx + 2, ly + 1, c_hi)
+    pixel(lx + 3, ly + 2, c_hi)
+    pixel(lx, ly + 2, 0x000000)
+    pixel(lx + 4, ly + 1, 0x000000)
+
+    # Right broad fenestrated leaf
+    var rx = 10 + sw_r
+    var ry = 3 + droop
+    rect_fill(rx + 1, ry, 4, 1, c_leaf)
+    rect_fill(rx, ry + 1, 6, 2, c_leaf)
+    rect_fill(rx + 1, ry + 3, 4, 1, c_leaf)
+    pixel(rx + 3, ry + 4, c_leaf)
+    pixel(rx + 3, ry + 1, c_hi)
+    pixel(rx + 2, ry + 2, c_hi)
+    pixel(rx + 5, ry + 2, 0x000000)
+    pixel(rx + 1, ry + 1, 0x000000)
+
+    # Center young unfurling shoot
+    var cx = 7 + sw_c
+    var cy = 1 + droop
+    rect_fill(cx + 1, cy, 2, 1, c_new)
+    rect_fill(cx, cy + 1, 4, 2, c_leaf)
+    pixel(cx + 1, cy + 1, c_new)
+    pixel(cx + 2, cy + 3, c_stem)
+
+    if st == 3
+      var sp1 = (ms % 2600) / 2600.0
+      var b1 = int(math.sin(sp1 * 3.1415926) * 85)
+      if b1 > 8 pixel(4 + sw_l, int(3 - sp1 * 3), hsv(145, 45, b1)) end
+      var sp2 = ((ms + 1300) % 2600) / 2600.0
+      var b2 = int(math.sin(sp2 * 3.1415926) * 85)
+      if b2 > 8 pixel(14 + sw_r, int(2 - sp2 * 2), hsv(155, 40, b2)) end
+    elif st == 1
+      self.draw_drop(ms, 9)
+    end
+  end
+
+  def draw_ficus(ms)
+    var h = self.health
+    var st = self.state
+    var p_sw = st == 1 ? 5200 : 3200
+    var w_top = math.sin((ms % p_sw) * 6.2831853 / p_sw)
+    var w_mid = math.sin(((ms + 700) % 2500) * 6.2831853 / 2500)
+    var w_glint = math.sin((ms % 2900) * 6.2831853 / 2900)
+
+    var droop = st == 1 ? 2 : (st == 2 ? 1 : 0)
+    var sw = round(w_top * (st == 1 ? 0.5 : 0.9))
+
+    # Woody trunk with Y-branch
+    rect_fill(8, 7, 2, 4, 0x7A4E2D)
+    pixel(8, 8, 0x94623B)
+    pixel(8, 9, 0x8C5B36)
+    pixel(7, 6 + droop, 0x6E4426)
+    pixel(10, 6 + droop, 0x6E4426)
+
+    var hue = int(58 + 74 * h)
+    var sat = int(70 + 18 * h)
+    var v_mid = int(44 + 22 * h)
+    var c_deep = hsv(hue + 8, sat, max(22, v_mid - 16))
+    var c_mid = hsv(hue, sat, v_mid)
+    var c_hi = hsv(hue - 10, max(45, sat - 14), min(92, v_mid + 20 + int(8 * w_glint)))
+    var c_shimmer = hsv(hue - 14, max(40, sat - 18), min(96, v_mid + 24 - int(8 * w_glint)))
+
+    var cy = 1 + droop
+    var cx = 8 + sw
+    rect_fill(cx - 4, cy + 4, 10, 2, c_deep)
+    rect_fill(cx - 5, cy + 2, 12, 2, c_mid)
+    rect_fill(cx - 4, cy + 1, 10, 1, c_mid)
+    rect_fill(cx - 2, cy, 6, 1, c_hi)
+
+    var r_shift = round(w_mid * 0.7)
+    pixel(cx - 4, cy + 2, c_deep)
+    pixel(cx + 5, cy + 3, c_deep)
+    pixel(cx - 3 + r_shift, cy + 1, c_hi)
+    pixel(cx + 1 - r_shift, cy + 2, c_hi)
+    pixel(cx + 3, cy + 1, c_shimmer)
+    pixel(cx - 1, cy + 3, c_hi)
+    if st != 1
+      pixel(cx - 5, cy + 3, c_mid)
+      pixel(cx + 6, cy + 2, c_mid)
+      pixel(cx + 2 + r_shift, cy, c_shimmer)
+    end
+
+    if st == 3
+      var sp = (ms % 2800) / 2800.0
+      var bv = int(math.sin(sp * 3.1415926) * 82)
+      if bv > 8
+        pixel(cx - 5, int(2 - sp * 2), hsv(138, 45, bv))
+        pixel(cx + 6, int(4 - sp * 3), hsv(125, 45, bv))
+      end
+    elif st == 1
+      # Gently drifting dry leaf + water drop
+      var lp = (ms % 3200) / 3200.0
+      var ly = 6 + int(lp * 5.0)
+      var lx = 4 + round(math.sin(lp * 6.2831853) * 1.4)
+      if ly < 11 pixel(lx, ly, hsv(46, 82, int(72 * (1.0 - lp * 0.4)))) end
+      self.draw_drop(ms, 14)
+    end
+  end
+
+  def draw_cactus(ms)
+    var h = self.health
+    var st = self.state
+    var breath = math.sin((ms % 3600) * 6.2831853 / 3600)
+    var droop = st == 1 ? 1 : 0
+    var lean = st == 1 ? round(math.sin((ms % 5200) * 6.2831853 / 5200) * 0.6) : 0
+
+    # Ribbed desert green to dusty olive when dry
+    var hue = int(76 + 52 * h)
+    var sat = int(52 + 28 * h)
+    var v_base = int(42 + 22 * h + 5 * breath)
+    var c_body = hsv(hue, sat, v_base)
+    var c_rib = hsv(hue - 8, max(35, sat - 12), min(92, v_base + 18))
+    var c_dark = hsv(hue + 8, sat, max(20, v_base - 14))
+    var c_spine = hsv(58, 30, min(92, v_base + 24))
+
+    var cx = 7 + lean
+    var top_y = 2 + droop
+    # Main ribbed column
+    rect_fill(cx, top_y + 1, 4, 10 - top_y, c_body)
+    rect_fill(cx + 1, top_y, 2, 1, c_body)
+    line(cx + 1, top_y + 1, cx + 1, 10, c_rib)
+    line(cx + 3, top_y + 1, cx + 3, 10, c_dark)
+
+    # Left curved arm
+    var ly = 5 + droop
+    rect_fill(cx - 3, ly, 2, 3, c_body)
+    pixel(cx - 2, ly, c_rib)
+    rect_fill(cx - 2, ly + 2, 2, 1, c_body)
+
+    # Right curved arm (slightly lower)
+    var ry = 6 + droop
+    rect_fill(cx + 5, ry, 2, 3, c_body)
+    pixel(cx + 5, ry, c_rib)
+    rect_fill(cx + 4, ry + 2, 2, 1, c_dark)
+
+    # Subtle spine glints
+    pixel(cx - 3, ly + 1, c_spine)
+    pixel(cx + 6, ry + 1, c_spine)
+    pixel(cx, top_y + 3, c_spine)
+
+    # Blooming cactus flower on top when thriving, small bud when okay
+    if st == 3
+      var fp = 0.5 + 0.5 * math.sin((ms % 2600) * 6.2831853 / 2600)
+      var c_pet = hsv(332, 82, int(68 + 26 * fp))
+      var c_ctr = hsv(48, 90, int(75 + 22 * fp))
+      pixel(cx, top_y - 1, c_pet)
+      pixel(cx + 1, top_y - 2, c_pet)
+      pixel(cx + 2, top_y - 2, c_pet)
+      pixel(cx + 3, top_y - 1, c_pet)
+      pixel(cx + 1, top_y - 1, c_ctr)
+      pixel(cx + 2, top_y - 1, c_ctr)
+    elif st == 2
+      pixel(cx + 1, top_y - 1, 0xB84E78)
+      pixel(cx + 2, top_y - 1, 0xD46894)
+    elif st == 1
+      self.draw_drop(ms, 14)
+    end
+  end
+
+  def draw_snake(ms)
+    var h = self.health
+    var st = self.state
+    var p = st == 1 ? 5200 : 3600
+    var w1 = math.sin((ms % p) * 6.2831853 / p)
+    var w2 = math.sin(((ms + 900) % p) * 6.2831853 / p)
+    var w3 = math.sin(((ms + 1800) % p) * 6.2831853 / p)
+    var sheen_y = 10.0 - ((ms % 3200) * 11.0 / 3200.0)
+
+    var hue = int(68 + 62 * h)
+    var sat = int(65 + 20 * h)
+    var v_base = int(42 + 22 * h)
+    var c_edge = hsv(int(44 + 14 * h), int(58 + 28 * h), int(55 + 32 * h))
+    var c_dark = hsv(hue + 8, sat, max(20, v_base - 14))
+
+    var bow = st == 1 ? 1 : 0
+    # Left upright sword blade (x ~ 5..6, y = 2..10)
+    var t1 = round(w1 * 0.7) - bow
+    for y : 2 .. 10
+      var bx = 6 + (y < 6 ? t1 : 0)
+      var d = sheen_y - y
+      if d < 0 d = -d end
+      var boost = d < 1.8 ? int((1.8 - d) * 14) : 0
+      var c_in = (y % 2 == 0) ? hsv(hue, sat, min(92, v_base + boost)) : c_dark
+      pixel(bx - 1, y, c_edge)
+      pixel(bx, y, c_in)
+    end
+    pixel(6 + t1, 1 + bow, c_edge)
+
+    # Center tallest sword blade (x ~ 8..9, y = 1..10)
+    var t2 = round(w2 * 0.6)
+    for y : 1 .. 10
+      var bx = 8 + (y < 5 ? t2 : 0)
+      var d = sheen_y - y
+      if d < 0 d = -d end
+      var boost = d < 1.8 ? int((1.8 - d) * 16) : 0
+      var c_in = (y % 2 == 1) ? hsv(hue - 4, sat, min(95, v_base + 8 + boost)) : c_dark
+      pixel(bx, y, c_in)
+      pixel(bx + 1, y, c_edge)
+    end
+    pixel(8 + t2, 0 + bow, c_edge)
+
+    # Right sword blade (x ~ 11..12, y = 3..10)
+    var t3 = round(w3 * 0.7) + bow
+    for y : 3 .. 10
+      var bx = 11 + (y < 7 ? t3 : 0)
+      var d = sheen_y - y
+      if d < 0 d = -d end
+      var boost = d < 1.8 ? int((1.8 - d) * 14) : 0
+      var c_in = (y % 2 == 0) ? hsv(hue, sat, min(92, v_base + boost)) : c_dark
+      pixel(bx, y, c_in)
+      pixel(bx + 1, y, c_edge)
+    end
+    pixel(11 + t3, 2 + bow, c_edge)
+
+    if st == 3
+      var sp = (ms % 2700) / 2700.0
+      var bv = int(math.sin(sp * 3.1415926) * 84)
+      if bv > 8
+        pixel(4, int(3 - sp * 3), hsv(56, 55, bv))
+        pixel(13, int(4 - sp * 3), hsv(136, 45, bv))
+      end
+    elif st == 1
+      self.draw_drop(ms, 15)
+    end
+  end
+
+  def draw_fern(ms)
+    var h = self.health
+    var st = self.state
+    var p = st == 1 ? 4800 : 2800
+    var phase = (ms % p) * 6.2831853 / p
+    var droop = st == 1 ? 2 : (st == 2 ? 1 : 0)
+
+    var hue = int(52 + 78 * h)
+    var sat = int(68 + 20 * h)
+    var v_mid = int(46 + 24 * h)
+    var c_stem = hsv(hue + 8, sat, max(22, v_mid - 16))
+    var c_frond = hsv(hue, sat, v_mid)
+    var c_tip = hsv(hue - 14, max(45, sat - 12), min(94, v_mid + 22))
+
+    # Left cascading feathery frond (rippling wave from stem to tip)
+    for k : 0 .. 6
+      var wy = round(math.sin(phase - k * 0.65) * (st == 1 ? 0.45 : 0.85))
+      var fx = 8 - k
+      var fy = 9 - (k < 4 ? k : 6 - k) + droop + (k > 1 ? wy : 0)
+      var col = k > 4 ? c_tip : c_frond
+      pixel(fx, fy, col)
+      if k > 0 && k < 6
+        pixel(fx, fy - 1, c_tip)
+        if k % 2 == 0 pixel(fx - 1, fy + 1, c_stem) end
+      end
+    end
+
+    # Right cascading feathery frond
+    for k : 0 .. 6
+      var wy = round(math.sin(phase + 1.2 - k * 0.65) * (st == 1 ? 0.45 : 0.85))
+      var fx = 9 + k
+      var fy = 9 - (k < 4 ? k : 6 - k) + droop + (k > 1 ? wy : 0)
+      var col = k > 4 ? c_tip : c_frond
+      pixel(fx, fy, col)
+      if k > 0 && k < 6
+        pixel(fx, fy - 1, c_tip)
+        if k % 2 == 0 pixel(fx + 1, fy + 1, c_stem) end
+      end
+    end
+
+    # Center arching fronds
+    var cw = round(math.sin(phase + 0.6) * (st == 1 ? 0.5 : 1.0))
+    line(8, 10, 6 + cw, 4 + droop, c_stem)
+    line(9, 10, 11 + cw, 4 + droop, c_stem)
+    pixel(5 + cw, 3 + droop, c_tip)
+    pixel(7 + cw, 2 + droop, c_frond)
+    pixel(8 + cw, 1 + droop, c_tip)
+    pixel(10 + cw, 2 + droop, c_frond)
+    pixel(12 + cw, 3 + droop, c_tip)
+
+    if st == 3
+      var sp = (ms % 2600) / 2600.0
+      var bv = int(math.sin(sp * 3.1415926) * 84)
+      if bv > 8
+        pixel(3, int(4 - sp * 3), hsv(128, 45, bv))
+        pixel(14, int(4 - sp * 3), hsv(142, 45, bv))
+      end
+    elif st == 1
+      self.draw_drop(ms, 9)
+    end
+  end
+
+  def draw_orchid(ms)
+    var h = self.health
+    var st = self.state
+    var p = st == 1 ? 5600 : 3800
+    var sw = round(math.sin((ms % p) * 6.2831853 / p) * (st == 1 ? 0.5 : 1.0))
+    var glow = 0.5 + 0.5 * math.sin((ms % 2600) * 6.2831853 / 2600)
+    var droop = st == 1 ? 2 : (st == 2 ? 1 : 0)
+
+    # Glossy dark basal leaves resting at the pot rim
+    var lh = int(74 + 58 * h)
+    var c_leaf = hsv(lh, 72, int(36 + 18 * h))
+    var c_lhi = hsv(lh - 8, 60, int(52 + 22 * h))
+    rect_fill(4, 10, 4, 1, c_leaf)
+    pixel(5, 9, c_lhi)
+    pixel(6, 9, c_leaf)
+    rect_fill(10, 10, 4, 1, c_leaf)
+    pixel(11, 9, c_leaf)
+    pixel(12, 9, c_lhi)
+
+    # Slender curving flower spike
+    var c_stem = hsv(lh + 4, 65, int(32 + 16 * h))
+    line(8, 10, 8, 6 + droop, c_stem)
+    line(8, 6 + droop, 11 + sw, 3 + droop, c_stem)
+
+    # Blossom colors (vibrant orchid magenta-pink when healthy, muted lavender when thirsty)
+    var b_sat = st == 1 ? 38 : (st == 2 ? 64 : 80)
+    var b_val = st == 1 ? 44 : int(66 + 26 * glow)
+    var c_pet = hsv(312, b_sat, b_val)
+    var c_pet2 = hsv(300, max(25, b_sat - 18), min(96, b_val + 10))
+    var c_lip = hsv(44, st == 1 ? 40 : 92, st == 1 ? 48 : 92)
+
+    # Upper main orchid blossom
+    var bx = 11 + sw
+    var by = 2 + droop
+    pixel(bx, by - 1, c_pet2)
+    pixel(bx - 1, by, c_pet)
+    pixel(bx + 1, by, c_pet)
+    pixel(bx, by + 1, c_pet2)
+    pixel(bx, by, c_lip)
+    if st != 1
+      # Extra wide petals when open & hydrated
+      pixel(bx - 2, by, c_pet2)
+      pixel(bx + 2, by, c_pet2)
+    end
+
+    # Lower secondary blossom on the arch
+    var bx2 = 6 + sw
+    var by2 = 4 + droop
+    line(8, 6 + droop, bx2, by2, c_stem)
+    pixel(bx2, by2 - 1, c_pet)
+    pixel(bx2 - 1, by2, c_pet2)
+    pixel(bx2 + 1, by2, c_pet2)
+    pixel(bx2, by2, c_lip)
+
+    if st == 3
+      var sp = (ms % 2900) / 2900.0
+      var bv = int(math.sin(sp * 3.1415926) * 82)
+      if bv > 8
+        pixel(bx + 3, int(2 - sp * 2), hsv(318, 45, bv))
+        pixel(bx2 - 2, int(4 - sp * 3), hsv(50, 55, bv))
+      end
+    elif st == 1
+      self.draw_drop(ms, 15)
+    end
+  end
+
+  def draw()
+    clear()
+    var ms = now_ms()
+    var w = width()
+
+    # Left stage (x = 0..17): animated plant in terracotta pot
+    self.draw_pot()
+    if self.plant == "ficus"
+      self.draw_ficus(ms)
+    elif self.plant == "cactus"
+      self.draw_cactus(ms)
+    elif self.plant == "snake"
+      self.draw_snake(ms)
+    elif self.plant == "fern"
+      self.draw_fern(ms)
+    elif self.plant == "orchid"
+      self.draw_orchid(ms)
+    else
+      self.draw_monstera(ms)
+    end
+
+    # Right telemetry zone (x = 20..w-1)
+    var rx = 20
+    var rw = w - rx
+    if rw < 8 return end
+
+    # Row 1: plant name (static or smooth bounce if longer than area)
+    if self.name_w <= rw
+      text(rx, 6, self.name_str, self.name_col)
+    else
+      scroll_text(rx, 6, rw, self.name_str, self.name_col, self.scroll_opts)
+    end
+
+    # Row 2: animated droplet badge + moisture percentage
+    var py = self.show_bar ? 13 : 14
+    var pulse = 0.5 + 0.5 * math.sin((ms % 1800) * 6.2831853 / 1800)
+
+    # Health-coded colors
+    var pct_col = 0x6E786E
+    var drop_col = 0x3A88A8
+    if self.state == 3
+      pct_col = 0x42E678
+      drop_col = hsv(196, 82, int(68 + 16 * pulse))
+    elif self.state == 2
+      pct_col = 0xF2BE36
+      drop_col = hsv(196, 72, int(55 + 15 * pulse))
+    elif self.state == 1
+      pct_col = hsv(8, 86, int(62 + 34 * pulse))
+      drop_col = hsv(198, 92, int(55 + 42 * pulse))
+    end
+
+    # Compact 3x4 droplet icon aligned with percentage text
+    var dy = py - 4
+    pixel(rx + 1, dy, drop_col)
+    rect_fill(rx, dy + 1, 3, 2, drop_col)
+    pixel(rx, dy + 2, 0x9CEBFF)
+    pixel(rx + 1, dy + 3, drop_col)
+
+    text(rx + 5, py, self.pct_str, pct_col)
+
+    # Row 3 (optional): sleek moisture bar with threshold marker & sheen wave
+    if self.show_bar
+      var bw = rw - 1
+      if bw > 4
+        rect_fill(rx, 14, bw, 2, 0x161D18)
+        if self.moist != nil
+          var fill_w = clamp(round(self.moist * bw / 100.0), 0, bw)
+          if fill_w > 0
+            var sheen = (ms % 3400) * (bw + 6) / 3400.0 - 3.0
+            for i : 0 .. fill_w - 1
+              var frac = (i * 1.0) / bw
+              var bh = int(8 + 128 * frac)
+              var dist = sheen - i
+              if dist < 0 dist = -dist end
+              var boost = dist < 2.2 ? int((2.2 - dist) * 14) : 0
+              var c_top = hsv(bh, 84, min(95, 58 + boost))
+              var c_bot = hsv(bh, 88, min(75, 36 + boost))
+              pixel(rx + i, 14, c_top)
+              pixel(rx + i, 15, c_bot)
+            end
+          end
+        end
+        # Subtle marker for the configured watering threshold
+        var tx = rx + clamp(round(self.min_moist * bw / 100.0), 1, bw - 1)
+        pixel(tx, 14, 0xD8D8C8)
+        pixel(tx, 15, 0x5A5A50)
+      end
+    end
+  end
+end
+
+return PlantMonitor()
